@@ -637,6 +637,27 @@ const SOURCE_LABEL = { ECS: 'אנטרפרייז', RD: 'פיתוח', PM: 'מוצ�
 const BUSINESSES = DATA.businesses.filter(b => b.norm !== '__none__');
 
 let state = { search: '', statuses: [], sources: [], assignees: [], priorities: [], biz: '', bucket: '', showAll: false, sortKey: 'updated', sortDir: -1, dateFilters: {}, dueMonth: '' };
+// The view's filters live in the URL hash (only what differs from the
+// defaults), so a copied link reopens the same filtered view.
+const DEFAULT_STATE = JSON.parse(JSON.stringify(state));
+
+function writeStateToUrl() {
+  const diff = {};
+  for (const k in DEFAULT_STATE) {
+    if (JSON.stringify(state[k]) !== JSON.stringify(DEFAULT_STATE[k])) diff[k] = state[k];
+  }
+  const hash = Object.keys(diff).length ? '#' + encodeURIComponent(JSON.stringify(diff)) : '';
+  try { history.replaceState(null, '', location.pathname + location.search + hash); } catch (e) {}
+}
+
+function readStateFromUrl() {
+  if (!location.hash) return;
+  try {
+    const s = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+    for (const k in DEFAULT_STATE) if (k in s) state[k] = s[k];
+  } catch (e) {}
+}
+
 let suggestIndex = -1;
 let currentSuggestions = [];
 let activeDateField = null;
@@ -1326,9 +1347,22 @@ function escapeHtml(s) {
 function renderAll() {
   renderCubes();
   renderRows();
+  writeStateToUrl();
 }
 
+readStateFromUrl();
 renderControls();
+document.getElementById('search').value = state.search;
+if (state.biz) {
+  const b = bizMeta(state.biz);
+  if (b) {
+    document.getElementById('bizSearch').value = b.label;
+    document.getElementById('bizClear').hidden = false;
+    renderActivePill();
+  } else {
+    state.biz = '';
+  }
+}
 renderAll();
 </script>
 </body>
