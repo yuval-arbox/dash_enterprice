@@ -36,7 +36,7 @@ PROJECT_KEY = "ECS"
 BUSINESS_FIELD = "customfield_10301"
 RELEASE_TRIGGER_FIELD = "customfield_11074"
 EXTRA_FIELDS = ["assignee", "duedate", "fixVersions", RELEASE_TRIGGER_FIELD, "resolutiondate"]
-FIELDS = ["summary", "status", "issuetype", BUSINESS_FIELD, "priority", "created", "updated", "issuelinks"] + EXTRA_FIELDS
+FIELDS = ["summary", "status", "issuetype", BUSINESS_FIELD, "priority", "created", "updated", "issuelinks", "parent"] + EXTRA_FIELDS
 
 # Engineering/product/ops work for a customer request lives in these other
 # projects, and gets connected to the customer's ECS Epic via a Jira
@@ -255,7 +255,22 @@ def find_epic(biz_norm, epic_norms):
     return None, None
 
 
+def ticket_epic_keys(f, epic_keys):
+    """The customer Epics a native ECS ticket belongs to: its parent Epic
+    first, then any Epic it is linked to, without duplicates."""
+    found = []
+    parent = (f.get("parent") or {}).get("key")
+    if parent in epic_keys:
+        found.append(parent)
+    for link in f.get("issuelinks") or []:
+        other = (link.get("inwardIssue") or link.get("outwardIssue") or {}).get("key")
+        if other in epic_keys and other not in found:
+            found.append(other)
+    return found
+
+
 def build_dataset(raw_issues, dev_links):
+    epic_keys = {it["key"] for it in raw_issues if it["fields"]["issuetype"]["name"] == "Epic"}
     epics = []
     tickets = []
     for it in raw_issues:
@@ -268,33 +283,46 @@ def build_dataset(raw_issues, dev_links):
                 "status": f["status"]["name"],
             })
         else:
-            biz_field = f.get(BUSINESS_FIELD)
-            business = biz_field["value"].strip() if biz_field else None
-            tickets.append({
+            base = {
                 "key": it["key"],
                 "summary": f.get("summary") or "",
                 "status": f["status"]["name"],
                 "statusCategory": f["status"]["statusCategory"]["name"],
-                "business": business,
                 "issuetype": issuetype,
                 "priority": (f.get("priority") or {}).get("name"),
                 "created": (f.get("created") or "")[:10],
                 "updated": (f.get("updated") or "")[:10],
                 "source": "ECS",
                 **extract_extra_fields(f, it["key"]),
-            })
+            }
+            # A ticket belongs to the customer of its Epic (parent or
+            # linked); one linked to several customers' Epics is listed
+            # under each. The "Project" field is only a fallback for a
+            # ticket with no Epic.
+            ticket_epics = ticket_epic_keys(f, epic_keys)
+            if ticket_epics:
+                for ek in ticket_epics:
+                    tickets.append({**base, "business": None, "epicKey": ek})
+            else:
+                biz_field = f.get(BUSINESS_FIELD)
+                tickets.append({**base, "business": biz_field["value"].strip() if biz_field else None})
 
     epic_norms = [(norm(e["summary"]), e) for e in epics]
     epic_by_key = {e["key"]: e for e in epics}
+    for t in tickets:
+        if t.get("epicKey"):
+            t["business"] = epic_by_key[t["epicKey"]]["summary"]
 
-    # Group native ECS tickets by their "Project" (business) field, and
-    # match each business to a customer Epic - same logic as before.
+    # Group native ECS tickets by business, and match each business to a
+    # customer Epic: the ticket's own Epic when it has one, otherwise by name.
     groups = {}
     for t in tickets:
         key = norm(t["business"]) if t["business"] else "__none__"
         g = groups.setdefault(key, {"raw_labels": Counter(), "issues": [], "epicKey": None})
         if t["business"]:
             g["raw_labels"][t["business"]] += 1
+        if t.get("epicKey") and not g["epicKey"]:
+            g["epicKey"] = t["epicKey"]
         g["issues"].append(t)
 
     biz_norm_to_label = {}
@@ -302,6 +330,8 @@ def build_dataset(raw_issues, dev_links):
         label = g["raw_labels"].most_common(1)[0][0] if g["raw_labels"] else "ללא עסק משויך"
         biz_norm_to_label[key] = label
         g["label"] = label
+        if g["epicKey"]:
+            continue
         if key == "__none__":
             epic = None
         elif label in MANUAL_EPIC_OVERRIDE:

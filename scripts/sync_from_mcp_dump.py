@@ -14,7 +14,7 @@ Workflow (all files go in one dump directory):
    view "full"):
      summary, status, issuetype, customfield_10301, customfield_11074,
      assignee, duedate, fixVersions, resolutiondate, priority, created,
-     updated, issuelinks
+     updated, issuelinks, parent
 
 2. Run:  python3 scripts/sync_from_mcp_dump.py keys <dump_dir>
    It prints the RD/PM/DB keys linked to customer Epics, in JQL-ready
